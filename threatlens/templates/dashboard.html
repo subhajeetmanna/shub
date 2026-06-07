@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ThreatLens Dashboard</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; background: #0a0a0f; color: #e0e0e0; }
+        .navbar { background: #111118; padding: 16px 32px; border-bottom: 1px solid #222; display: flex; align-items: center; gap: 12px; }
+        .navbar h1 { font-size: 20px; color: #00ff88; }
+        .navbar span { color: #666; font-size: 13px; }
+        .nav-right { margin-left: auto; display: flex; align-items: center; gap: 16px; }
+        .navbar a.nav-link { color: #4488ff; font-size: 13px; text-decoration: none; }
+        .navbar a.nav-link:hover { color: #00ff88; }
+        .navbar .live { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #00ff88; }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: #00ff88; animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+        .container { padding: 24px 32px; }
+        .cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 24px; }
+        .card { background: #111118; border: 1px solid #222; border-radius: 12px; padding: 20px; }
+        .card .label { font-size: 11px; color: #666; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 1px; }
+        .card .value { font-size: 28px; font-weight: bold; }
+        .card .sub { font-size: 11px; color: #444; margin-top: 6px; }
+        .card.red .value { color: #ff4444; }
+        .card.orange .value { color: #ff8800; }
+        .card.green .value { color: #00ff88; }
+        .card.blue .value { color: #4488ff; }
+        #map { height: 400px; border-radius: 12px; border: 1px solid #222; margin-bottom: 24px; }
+        .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 24px; }
+        .box { background: #111118; border: 1px solid #222; border-radius: 12px; padding: 20px; }
+        .box h2 { font-size: 11px; color: #666; margin-bottom: 16px; text-transform: uppercase; letter-spacing: 1px; }
+        .country-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #1a1a1a; }
+        .country-row:last-child { border-bottom: none; }
+        .country-name { width: 140px; font-size: 13px; }
+        .country-count { color: #00ff88; font-weight: bold; font-size: 13px; }
+        .bar-wrap { flex: 1; margin: 0 12px; background: #1a1a1a; border-radius: 4px; height: 6px; }
+        .bar-fill { height: 6px; border-radius: 4px; background: #00ff88; width: 0; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th { text-align: left; padding: 8px 12px; color: #555; font-weight: normal; border-bottom: 1px solid #222; font-size: 11px; text-transform: uppercase; }
+        td { padding: 10px 12px; border-bottom: 1px solid #1a1a1a; }
+        tr:hover td { background: #13131a; }
+        .col-ip { color: #4488ff; font-family: monospace; }
+        .col-time { color: #555; font-size: 11px; }
+        .badge { padding: 3px 8px; border-radius: 4px; font-size: 11px; font-weight: bold; }
+        .badge.CRITICAL { background: #3a0000; color: #ff4444; }
+        .badge.HIGH { background: #3a1a00; color: #ff8800; }
+        .badge.MEDIUM { background: #2a2a00; color: #ffff00; }
+        .badge.LOW { background: #002a00; color: #00ff88; }
+        .chart-wrap { position: relative; height: 220px; }
+    </style>
+</head>
+<body>
+
+<div class="navbar">
+    <h1>🛡 ThreatLens</h1>
+    <span>Business Threat Intelligence Platform</span>
+    <div class="nav-right">
+        <a href="/threats" class="nav-link">View All Threats →</a>
+        <div class="live"><div class="dot"></div> Live Monitoring</div>
+    </div>
+</div>
+
+<div class="container">
+
+    <div class="cards">
+        <div class="card red">
+            <div class="label">Total Threats</div>
+            <div class="value">{{ total_threats }}</div>
+            <div class="sub">Detected in database</div>
+        </div>
+        <div class="card orange">
+            <div class="label">Critical Threats</div>
+            <div class="value">{{ critical_threats }}</div>
+            <div class="sub">Score 90-100</div>
+        </div>
+        <div class="card green">
+            <div class="label">Business Exposure</div>
+            <div class="value">${{ total_exposure }}</div>
+            <div class="sub">Estimated loss risk</div>
+        </div>
+        <div class="card blue">
+            <div class="label">Alerts Sent</div>
+            <div class="value">{{ total_alerts }}</div>
+            <div class="sub">Total notifications</div>
+        </div>
+    </div>
+
+    <div id="map"></div>
+
+    <div class="grid2">
+
+        <div class="box">
+            <h2>Top Attacking Countries</h2>
+            {% set max_attacks = top_countries[0][1] if top_countries else 1 %}
+            {% for country, attacks in top_countries %}
+            <div class="country-row">
+                <span class="country-name">{{ country }}</span>
+                <div class="bar-wrap">
+                    <div class="bar-fill" data-width="{{ (attacks / max_attacks * 100)|int }}"></div>
+                </div>
+                <span class="country-count">{{ attacks }}</span>
+            </div>
+            {% endfor %}
+        </div>
+
+        <div class="box">
+            <h2>Severity Breakdown</h2>
+            <div class="chart-wrap">
+                <canvas id="severityChart"></canvas>
+            </div>
+        </div>
+
+    </div>
+
+    <div class="box">
+        <h2>Recent Threats</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>IP Address</th>
+                    <th>Country</th>
+                    <th>City</th>
+                    <th>Abuse Score</th>
+                    <th>Severity</th>
+                    <th>Detected</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for ip, country, city, score, severity, detected_at in recent_threats %}
+                <tr>
+                    <td class="col-ip">{{ ip }}</td>
+                    <td>{{ country }}</td>
+                    <td>{{ city }}</td>
+                    <td>{{ score }}</td>
+                    <td><span class="badge {{ severity }}">{{ severity }}</span></td>
+                    <td class="col-time">{{ detected_at.strftime('%Y-%m-%d %H:%M') if detected_at else '' }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+</div>
+
+<script type="application/json" id="severity-data">
+{{ {"critical": critical_threats, "high": high_threats, "medium": medium_threats, "low": low_threats} | tojson }}
+</script>
+
+<script>
+    document.querySelectorAll('.bar-fill[data-width]').forEach(function(el) {
+        el.style.width = el.dataset.width + '%';
+    });
+
+    var map = L.map('map', {
+        center: [20, 0],
+        zoom: 2,
+        zoomControl: true
+    });
+
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap &copy; CARTO'
+    }).addTo(map);
+
+    fetch('/api/threats')
+        .then(function(r) {
+            if (!r.ok) throw new Error('Failed to load threats');
+            return r.json();
+        })
+        .then(function(threats) {
+            threats.forEach(function(t) {
+                var lat = parseFloat(t.lat);
+                var lon = parseFloat(t.lon);
+                if (Number.isNaN(lat) || Number.isNaN(lon)) return;
+
+                var color = t.severity === 'CRITICAL' ? '#ff4444' :
+                            t.severity === 'HIGH' ? '#ff8800' :
+                            t.severity === 'MEDIUM' ? '#ffff00' : '#00ff88';
+
+                var marker = L.circleMarker([lat, lon], {
+                    radius: 8,
+                    fillColor: color,
+                    color: color,
+                    weight: 1,
+                    opacity: 0.9,
+                    fillOpacity: 0.7
+                }).addTo(map);
+
+                marker.bindPopup(
+                    '<b style="color:' + color + '">' + t.severity + '</b><br>' +
+                    'IP: ' + t.ip + '<br>' +
+                    t.city + ', ' + t.country + '<br>' +
+                    'Score: ' + t.score + '/100'
+                );
+            });
+            setTimeout(function() { map.invalidateSize(); }, 100);
+        })
+        .catch(function(err) {
+            console.error(err);
+        });
+
+    var severityData = JSON.parse(document.getElementById('severity-data').textContent);
+    var ctx = document.getElementById('severityChart').getContext('2d');
+    new Chart(ctx, {
+        type: 'doughnut',
+        data: {
+            labels: ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW'],
+            datasets: [{
+                data: [
+                    severityData.critical,
+                    severityData.high,
+                    severityData.medium,
+                    severityData.low
+                ],
+                backgroundColor: ['#ff4444', '#ff8800', '#ffff00', '#00ff88'],
+                borderWidth: 0
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    labels: { color: '#888', font: { size: 11 } }
+                }
+            }
+        }
+    });
+</script>
+
+</body>
+</html>
